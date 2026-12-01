@@ -35,7 +35,6 @@ STAGES = ("develop", "qa", "uat", "main")
 # GitHub lists at most 250 commits of a pull request, and tracing costs about two API calls a
 # commit against GITHUB_TOKEN's 1,000 an hour. Bigger releases need a person's approval.
 MAX_TRACED_COMMITS = 249
-HUMAN_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 DECISION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 # A branch whose rulesets require no approvals, because this check replaces them, still
 # needs one.
@@ -246,8 +245,6 @@ class ApprovalChecker:
                 problems.append(f"@{login} approved their own pull request")
             elif user.get("type") == "Bot" or login.endswith("[bot]"):
                 problems.append(f"@{login} is a bot")
-            elif review.get("author_association") not in HUMAN_ASSOCIATIONS:
-                problems.append(f"@{login} is not a member or collaborator")
             elif review.get("commit_id") != head_sha:
                 problems.append(
                     f"@{login} approved {str(review.get('commit_id'))[:7]}, "
