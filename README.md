@@ -194,10 +194,9 @@ The job summary is the change-management record: the decision, the head commit, 
 
 **Enabling it.** This is a required workflow, enforced through an organization ruleset:
 
-1. Organization → Settings → Repository → Rulesets → New branch ruleset, with no bypass list.
-2. Target the repositories and release branches it should gate. Repositories without release stages work too: every pull request there is checked on its own approvals.
-3. Rules: **Require workflows to pass before merging** → repository `Travtus/.github`, path `.github/workflows/release_approval_check.yml`, pinned to a commit SHA.
-4. Leave the existing approval rules in place at first. The check falls back to a human approval, so it blocks nothing those rules allow, except an approval made on an older commit. Once its job summaries look right, set the approval count to 0 in the rulesets for those branches.
+1. Organization → Settings → Repository → Rulesets, and open the ruleset that already covers the release branches to gate, or create one with no bypass list. Repositories without release stages work too: every pull request there is checked on its own approvals.
+2. Add **Require workflows to pass before merging** → repository `Travtus/.github`, path `.github/workflows/release_approval_check.yml`, pinned to a commit SHA.
+3. Leave the existing approval rules in place at first. The check falls back to a human approval, so it blocks nothing those rules allow, except an approval made on an older commit. Once its job summaries look right, set the approval count to 0 in the rulesets for those branches.
 
 <a id="pr-size-check"></a>
 ### `pr_size_check.yml` — PR size enforcement
