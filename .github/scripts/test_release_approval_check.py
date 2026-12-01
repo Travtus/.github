@@ -410,26 +410,26 @@ def test_one_approval_is_needed_when_the_rulesets_require_none() -> None:
     assert not run(github, 30).passed
 
 
-@pytest.mark.parametrize(
-    ("reviewer", "expected"),
-    [
-        (review("copilot[bot]", "head30", user_type="Bot"), "@copilot[bot] is a bot"),
-        (
-            review("outsider", "head30", association="CONTRIBUTOR"),
-            "@outsider is not a member or collaborator",
-        ),
-    ],
-)
-def test_bots_and_non_members_do_not_count(reviewer: JsonDict, expected: str) -> None:
-    github = FakeGithub(
-        pulls=[pull(30, "hotfix/a", "main", merged_at=None)], reviews={30: [reviewer]}
-    )
+def test_bot_approvals_do_not_count() -> None:
+    bot = review("copilot[bot]", "head30", user_type="Bot")
+    github = FakeGithub(pulls=[pull(30, "hotfix/a", "main", merged_at=None)], reviews={30: [bot]})
 
     report = run(github, 30)
 
     assert not report.passed
     assert report.own_review is not None
-    assert expected in report.own_review.problems
+    assert "@copilot[bot] is a bot" in report.own_review.problems
+
+
+def test_approval_counts_whatever_author_association_github_token_sees() -> None:
+    # GITHUB_TOKEN cannot see private org membership, so a member's review can come back as
+    # CONTRIBUTOR or NONE in Actions. That must not discard the approval.
+    github = FakeGithub(
+        pulls=[pull(30, "hotfix/a", "main", merged_at=None)],
+        reviews={30: [review("bob", "head30", association="CONTRIBUTOR")]},
+    )
+
+    assert run(github, 30).passed
 
 
 @pytest.mark.parametrize(
