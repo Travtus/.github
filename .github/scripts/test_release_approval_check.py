@@ -87,7 +87,7 @@ class FakeGithub:
         pull_commits: dict[int, list[JsonDict]] | None = None,
         commit_pulls: dict[str, list[int]] | None = None,
         reviews: dict[int, list[JsonDict]] | None = None,
-        rules: dict[str, int] | None = None,
+        rules: dict[str, JsonDict] | None = None,
     ) -> None:
         self.pulls = {p["number"]: p for p in pulls}
         self._branches = branches if branches is not None else FOUR_STAGE
@@ -115,10 +115,9 @@ class FakeGithub:
         return self._branches
 
     def branch_rules(self, branch: str) -> list[JsonDict]:
-        count = self._rules.get(branch)
-        if count is None:
+        params = self._rules.get(branch)
+        if params is None:
             return [{"type": "deletion"}]
-        params = {"required_approving_review_count": count}
         return [{"type": "deletion"}, {"type": "pull_request", "parameters": params}]
 
 
@@ -176,19 +175,31 @@ def test_merge_commit_and_its_branch_commit_both_trace_to_the_source_pr() -> Non
     assert github.calls.count("reviews 11") == 1  # each source PR is read once
 
 
-def test_approval_on_an_older_commit_does_not_count() -> None:
-    github = FakeGithub(
+def _stale_approval(develop_rules: JsonDict | None) -> FakeGithub:
+    return FakeGithub(
         pulls=[release(), pull(12, "feature/c", "develop", merge_sha="m12")],
         pull_commits={100: [commit("m12")]},
         commit_pulls={"m12": [12]},
         reviews={12: [review("bob", "oldsha1")]},
+        rules={"develop": develop_rules} if develop_rules is not None else None,
     )
 
-    report = run(github)
+
+def test_approval_on_an_older_commit_counts_by_default() -> None:
+    # Teams that fix review comments after approval keep that approval.
+    report = run(_stale_approval({"required_approving_review_count": 1}))
+
+    assert report.passed
+    assert report.commits[0].sources[0].approvals[0].commit_id == "oldsha1"
+
+
+@pytest.mark.parametrize("setting", ["dismiss_stale_reviews_on_push", "require_last_push_approval"])
+def test_branch_rules_can_require_approval_of_the_final_head(setting: str) -> None:
+    report = run(_stale_approval({"required_approving_review_count": 1, setting: True}))
 
     assert not report.passed
     assert report.failing[0].sha == "m12"
-    assert "not the final head head12" in report.failing[0].reason
+    assert "not the final head head12 that develop rules require" in report.failing[0].reason
 
 
 def test_self_approval_does_not_count() -> None:
@@ -386,7 +397,7 @@ def test_required_approvals_follow_the_branch_rulesets() -> None:
         pull_commits={100: [commit("m21")]},
         commit_pulls={"m21": [21]},
         reviews={21: [review("bob", "head21")]},
-        rules={"develop": 2},
+        rules={"develop": {"required_approving_review_count": 2}},
     )
 
     report = run(github)
@@ -402,7 +413,7 @@ def test_one_approval_is_needed_when_the_rulesets_require_none() -> None:
     github = FakeGithub(
         pulls=[pull(30, "hotfix/a", "main", merged_at=None)],
         reviews={30: [review("bob", "head30")]},
-        rules={"main": 0},
+        rules={"main": {"required_approving_review_count": 0}},
     )
 
     assert run(github, 30).passed

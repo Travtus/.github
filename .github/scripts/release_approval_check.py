@@ -7,9 +7,11 @@ pull request with enough approvals. Any other pull request into the branch passe
 approvals. A release that fails the trace falls back to the same rule: approvals on the
 release pull request itself.
 
-An approval counts when it is the reviewer's latest decision, was made on the pull request's
-final head commit, comes from a person other than the author, and, for a merged pull request,
-was submitted before the merge.
+An approval counts when it is the reviewer's latest decision, comes from a person other than
+the author, and, for a merged pull request, was submitted before the merge. Each pull request
+is held to its base branch's rulesets: the number of approvals they require, and, when they
+dismiss stale approvals or require approval of the most recent push, an approval of the final
+head commit.
 
 The script only reads from the GitHub API. It writes a Markdown report to the job summary,
 which is the change-management record for the merge.
@@ -127,6 +129,14 @@ class Approval:
 
 
 @dataclass
+class BranchPolicy:
+    """What a branch's rulesets ask of the approvals on pull requests into it."""
+
+    required: int
+    final_head: bool
+
+
+@dataclass
 class PullReview:
     """Whether one pull request carries the approvals its base branch requires."""
 
@@ -205,29 +215,38 @@ class ApprovalChecker:
 
     def __init__(self, github: Github) -> None:
         self.github = github
-        self._rules: dict[str, int] = {}
+        self._policies: dict[str, BranchPolicy] = {}
         self._reviews: dict[int, PullReview] = {}
 
-    def required_approvals(self, branch: str) -> int:
-        """Return what the branch's rulesets require, and never less than one approval."""
-        if branch not in self._rules:
-            from_rules = [
-                int(rule.get("parameters", {}).get("required_approving_review_count", 0))
+    def policy(self, branch: str) -> BranchPolicy:
+        """Read the branch's pull request rules; at least one approval is always required."""
+        if branch not in self._policies:
+            params = [
+                rule.get("parameters") or {}
                 for rule in self.github.branch_rules(branch)
                 if rule.get("type") == "pull_request"
             ]
-            self._rules[branch] = max([MINIMUM_APPROVALS, *from_rules])
-        return self._rules[branch]
+            self._policies[branch] = BranchPolicy(
+                required=max(
+                    [MINIMUM_APPROVALS]
+                    + [int(p.get("required_approving_review_count", 0)) for p in params]
+                ),
+                final_head=any(
+                    p.get("dismiss_stale_reviews_on_push") or p.get("require_last_push_approval")
+                    for p in params
+                ),
+            )
+        return self._policies[branch]
 
-    def review(self, pull: JsonDict, required: int | None = None) -> PullReview:
+    def review(self, pull: JsonDict) -> PullReview:
         number = int(pull["number"])
         if number in self._reviews:
             return self._reviews[number]
         author = pull["user"]["login"]
         head_sha = pull["head"]["sha"]
         merged_at = pull.get("merged_at")
-        if required is None:
-            required = self.required_approvals(pull["base"]["ref"])
+        policy = self.policy(pull["base"]["ref"])
+        required = policy.required
 
         latest: dict[str, JsonDict] = {}
         for review in self.github.pull_reviews(number):
@@ -245,10 +264,10 @@ class ApprovalChecker:
                 problems.append(f"@{login} approved their own pull request")
             elif user.get("type") == "Bot" or login.endswith("[bot]"):
                 problems.append(f"@{login} is a bot")
-            elif review.get("commit_id") != head_sha:
+            elif policy.final_head and review.get("commit_id") != head_sha:
                 problems.append(
                     f"@{login} approved {str(review.get('commit_id'))[:7]}, "
-                    f"not the final head {head_sha[:7]}"
+                    f"not the final head {head_sha[:7]} that {pull['base']['ref']} rules require"
                 )
             elif merged_at and review["submitted_at"] > merged_at:
                 problems.append(f"@{login} approved after the merge")
