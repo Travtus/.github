@@ -14,7 +14,7 @@ import release_approval_check as rac
 
 JsonDict = dict[str, Any]
 
-REPO = "Travtus/product-studio"
+REPO = "Travtus/example-service"
 FOUR_STAGE = ["develop", "qa", "uat", "main", "feature/x"]
 THREE_STAGE = ["develop", "uat", "main"]
 MERGED = "2026-11-20T12:00:00Z"
@@ -130,16 +130,12 @@ def run(
     github: FakeGithub,
     number: int = 100,
     *,
-    mode: str = "enforce",
-    minimum_approvals: int = 1,
     run_url: str | None = None,
 ) -> rac.Report:
     return rac.evaluate(
         github,
         REPO,
         number,
-        mode=mode,
-        minimum_approvals=minimum_approvals,
         now=NOW,
         run_url=run_url,
     )
@@ -402,7 +398,7 @@ def test_required_approvals_follow_the_branch_rulesets() -> None:
     assert run(github).passed
 
 
-def test_minimum_applies_when_the_rulesets_require_none() -> None:
+def test_one_approval_is_needed_when_the_rulesets_require_none() -> None:
     github = FakeGithub(
         pulls=[pull(30, "hotfix/a", "main", merged_at=None)],
         reviews={30: [review("bob", "head30")]},
@@ -410,7 +406,8 @@ def test_minimum_applies_when_the_rulesets_require_none() -> None:
     )
 
     assert run(github, 30).passed
-    assert not run(github, 30, minimum_approvals=2).passed
+    github._reviews[30] = []
+    assert not run(github, 30).passed
 
 
 @pytest.mark.parametrize(
@@ -524,14 +521,6 @@ def test_summary_records_the_decision_and_every_commit() -> None:
     assert "then re-run this check" in summary
 
 
-def test_report_mode_is_labelled_as_not_enforced() -> None:
-    github = FakeGithub(pulls=[pull(30, "hotfix/a", "main", merged_at=None)])
-
-    summary = rac.render_summary(run(github, 30, mode="report"))
-
-    assert "WOULD FAIL (report mode, not enforced)" in summary
-
-
 # Entry point.
 
 
@@ -542,8 +531,6 @@ def ci_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     monkeypatch.setenv("PR_NUMBER", "30")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    monkeypatch.delenv("RELEASE_APPROVAL_MODE", raising=False)
-    monkeypatch.delenv("RELEASE_APPROVAL_MIN_APPROVALS", raising=False)
     monkeypatch.delenv("SLACK_RELEASE_WEBHOOK", raising=False)
     return summary
 
@@ -557,14 +544,6 @@ def test_main_fails_closed_by_default(monkeypatch: pytest.MonkeyPatch, ci_env: P
 
     assert rac.main([]) == 1
     assert "FAILED" in ci_env.read_text()
-
-
-def test_main_report_mode_never_blocks(monkeypatch: pytest.MonkeyPatch, ci_env: Path) -> None:
-    monkeypatch.setenv("RELEASE_APPROVAL_MODE", "report")
-    _use_fake(monkeypatch, FakeGithub(pulls=[pull(30, "hotfix/a", "main", merged_at=None)]))
-
-    assert rac.main([]) == 0
-    assert "WOULD FAIL" in ci_env.read_text()
 
 
 def test_main_fails_when_github_cannot_be_read(
@@ -655,5 +634,5 @@ def test_readme_documents_the_check() -> None:
     readme = (REPO_ROOT / "README.md").read_text()
 
     assert "### `release_approval_check.yml`" in readme
-    assert "RELEASE_APPROVAL_MODE" in readme
+    assert "SLACK_RELEASE_WEBHOOK" in readme
     assert "pull_request_review" in readme

@@ -177,7 +177,7 @@ Replaces a human approval on release pull requests with a check that every chang
 - **Release pull request** (the stage before the target in `develop` → `qa` → `uat` → `main`, the same order as [`release_source_check.yml`](#release-source-check)): every commit is traced to the merged pull request that introduced it (`GET /repos/{owner}/{repo}/commits/{sha}/pulls`), whether that pull request was squashed or merged. The merge commits of earlier releases and back-merges (one stage branch into another) are skipped. A commit that only reached an earlier stage some other way, such as a direct push or cherry-pick, has no pull request of its own and fails.
 - **Any other pull request** (such as `hotfix/*` → `main`), and a release whose commits do not all trace to an approved pull request, needs approvals on the pull request itself.
 
-An approval counts only when it is the reviewer's latest decision, was made on the pull request's final head commit, comes from a member or collaborator who is not the author and not a bot, and, for a merged pull request, was submitted before the merge. A pull request needs as many approvals as its base branch's rulesets require (read from `GET /repos/{owner}/{repo}/rules/branches/{branch}`), and never fewer than `RELEASE_APPROVAL_MIN_APPROVALS`.
+An approval counts only when it is the reviewer's latest decision, was made on the pull request's final head commit, comes from a member or collaborator who is not the author and not a bot, and, for a merged pull request, was submitted before the merge. A pull request needs as many approvals as its base branch's rulesets require (read from `GET /repos/{owner}/{repo}/rules/branches/{branch}`), and never fewer than one.
 
 The job summary is the change-management record: the decision, the head commit, and a row for every commit with its source pull request, author, approver and approval time.
 
@@ -185,26 +185,19 @@ The job summary is the change-management record: the decision, the head commit, 
 
 **Permissions:** `contents: read`, `pull-requests: read`, with the workflow's own `GITHUB_TOKEN`. It never approves, comments or pushes. If GitHub cannot be read, the check fails.
 
-**Configuration** (organization or repository Actions variables; a repository variable overrides the organization one):
-
-| Name | Kind | Effect |
-| --- | --- | --- |
-| `RELEASE_APPROVAL_MODE` | variable | `report` always passes but still writes the full summary. Anything else, or unset, enforces. |
-| `RELEASE_APPROVAL_MIN_APPROVALS` | variable | Floor on required approvals. Default `1`. |
-| `SLACK_RELEASE_WEBHOOK` | secret | Incoming webhook that gets a one-line result. Skipped when unset. |
+**Slack (optional):** set the organization secret `SLACK_RELEASE_WEBHOOK` to an incoming webhook to get a one-line result per run. Without it, nothing is sent.
 
 **Limits:**
 - A release with 250 or more commits is not traced. GitHub lists at most 250 commits of a pull request, and tracing takes about two API calls a commit against the `GITHUB_TOKEN` limit of 1,000 an hour. Such a release needs an approval of its own.
 - `commits/{sha}/pulls` only returns merged pull requests for commits on the repository's default branch. In a repository whose default branch is not `develop` (for example `main`), release commits do not trace, so releases there fall back to an approval of the release itself.
 - Required approvals are read from the rulesets as they are now, not as they were when a source pull request merged.
 
-**Enabling it.** Organization rulesets on the Team plan have no **Evaluate** mode, so use `RELEASE_APPROVAL_MODE=report` as the dry run:
+**Enabling it.** This is a required workflow, enforced through an organization ruleset:
 
-1. Organization → Settings → Repository → Rulesets → New branch ruleset, named `_product-release-approval`, with no bypass list.
-2. Target repositories: include `product-*`. Unlike the release source check, this one also suits repositories whose feature branches merge straight into `main`, since those pull requests are checked on their own approvals.
-3. Target branches: `qa`, `uat` and `main`.
-4. Rules: **Require workflows to pass before merging** → repository `Travtus/.github`, path `.github/workflows/release_approval_check.yml`, pinned to a commit SHA.
-5. Set the organization variable `RELEASE_APPROVAL_MODE=report`, compare its summaries with human reviews, then remove it (or set a repository variable to `enforce` for a pilot) and set the approval count to 0 in the rulesets for those branches.
+1. Organization → Settings → Repository → Rulesets → New branch ruleset, with no bypass list.
+2. Target the repositories and release branches it should gate. Repositories without release stages work too: every pull request there is checked on its own approvals.
+3. Rules: **Require workflows to pass before merging** → repository `Travtus/.github`, path `.github/workflows/release_approval_check.yml`, pinned to a commit SHA.
+4. Leave the existing approval rules in place at first. The check falls back to a human approval, so it blocks nothing those rules allow, except an approval made on an older commit. Once its job summaries look right, set the approval count to 0 in the rulesets for those branches.
 
 <a id="pr-size-check"></a>
 ### `pr_size_check.yml` — PR size enforcement

@@ -33,7 +33,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          RELEASE_APPROVAL_MODE: ${{ vars.RELEASE_APPROVAL_MODE }}
-          RELEASE_APPROVAL_MIN_APPROVALS: ${{ vars.RELEASE_APPROVAL_MIN_APPROVALS }}
           SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
         run: python3 github-automation/.github/scripts/release_approval_check.py

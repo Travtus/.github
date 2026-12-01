@@ -37,6 +37,9 @@ STAGES = ("develop", "qa", "uat", "main")
 MAX_TRACED_COMMITS = 249
 HUMAN_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 DECISION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+# A branch whose rulesets require no approvals, because this check replaces them, still
+# needs one.
+MINIMUM_APPROVALS = 1
 
 
 class Github(Protocol):
@@ -161,7 +164,6 @@ class Report:
     is_release: bool
     traced: bool
     commit_count: int
-    mode: str
     passed: bool
     basis: str
     own_review: PullReview | None
@@ -202,21 +204,20 @@ def is_stage_promotion(pull: JsonDict, repository: str) -> bool:
 class ApprovalChecker:
     """Evaluates approvals with per-run caches, so each pull request is read once."""
 
-    def __init__(self, github: Github, minimum_approvals: int = 1) -> None:
+    def __init__(self, github: Github) -> None:
         self.github = github
-        self.minimum_approvals = minimum_approvals
         self._rules: dict[str, int] = {}
         self._reviews: dict[int, PullReview] = {}
 
     def required_approvals(self, branch: str) -> int:
-        """Return the configured minimum or the branch's ruleset requirement, if higher."""
+        """Return what the branch's rulesets require, and never less than one approval."""
         if branch not in self._rules:
             from_rules = [
                 int(rule.get("parameters", {}).get("required_approving_review_count", 0))
                 for rule in self.github.branch_rules(branch)
                 if rule.get("type") == "pull_request"
             ]
-            self._rules[branch] = max([self.minimum_approvals, *from_rules])
+            self._rules[branch] = max([MINIMUM_APPROVALS, *from_rules])
         return self._rules[branch]
 
     def review(self, pull: JsonDict, required: int | None = None) -> PullReview:
@@ -325,8 +326,6 @@ def evaluate(
     repository: str,
     number: int,
     *,
-    mode: str = "enforce",
-    minimum_approvals: int = 1,
     now: datetime | None = None,
     run_url: str | None = None,
 ) -> Report:
@@ -337,7 +336,7 @@ def evaluate(
         and pull["head"]["ref"] == previous
         and _head_repository(pull) == repository
     )
-    checker = ApprovalChecker(github, minimum_approvals)
+    checker = ApprovalChecker(github)
     commits: list[CommitResult] = []
     passed = False
     basis = ""
@@ -355,8 +354,6 @@ def evaluate(
 
     own_review: PullReview | None = None
     if not passed:
-        # Once this check replaces the ruleset approvals on the base branch, the rules there
-        # require none, and the configured minimum is what applies.
         own_review = checker.review(pull)
         passed = own_review.approved
         outcome = "was approved by a person" if passed else "needs a person's approval"
@@ -379,7 +376,6 @@ def evaluate(
         is_release=is_release,
         traced=traced,
         commit_count=commit_count,
-        mode=mode,
         passed=passed,
         basis=basis,
         own_review=own_review,
@@ -401,11 +397,7 @@ def _cell(text: str) -> str:
 
 
 def verdict(report: Report) -> str:
-    if report.passed:
-        return "PASSED"
-    if report.mode == "report":
-        return "WOULD FAIL (report mode, not enforced)"
-    return "FAILED"
+    return "PASSED" if report.passed else "FAILED"
 
 
 def _approvers(review: PullReview) -> tuple[str, str]:
@@ -435,7 +427,6 @@ def render_summary(report: Report) -> str:
         f"| Change | `{head}` → `{base}` ({kind}) |",
         f"| Head commit | `{pull['head']['sha']}` |",
         f"| Decision | {_cell(report.basis)} |",
-        f"| Mode | {report.mode} |",
         f"| Checked at | {report.checked_at} |",
     ]
     if report.run_url:
@@ -545,10 +536,6 @@ def main(argv: list[str] | None = None) -> int:
     if not args.repo or not args.pr:
         parser.error("--repo and --pr (or GITHUB_REPOSITORY and PR_NUMBER) are required")
 
-    mode = (
-        "report" if os.environ.get("RELEASE_APPROVAL_MODE", "").lower() == "report" else ("enforce")
-    )
-    minimum = int(os.environ.get("RELEASE_APPROVAL_MIN_APPROVALS") or 1)
     run_url = None
     if os.environ.get("GITHUB_RUN_ID"):
         run_url = (
@@ -563,12 +550,10 @@ def main(argv: list[str] | None = None) -> int:
             args.repo,
             os.environ.get("GITHUB_API_URL", "https://api.github.com"),
         )
-        report = evaluate(
-            github, args.repo, int(args.pr), mode=mode, minimum_approvals=minimum, run_url=run_url
-        )
+        report = evaluate(github, args.repo, int(args.pr), run_url=run_url)
     except Exception as error:
         print(f"::error::Release approval check could not complete: {error}")
-        return 0 if mode == "report" else 1
+        return 1
 
     summary = render_summary(report)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -582,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{report.basis}")
 
     notify_slack(report, os.environ.get("SLACK_RELEASE_WEBHOOK"))
-    return 0 if report.passed or mode == "report" else 1
+    return 0 if report.passed else 1
 
 
 if __name__ == "__main__":
