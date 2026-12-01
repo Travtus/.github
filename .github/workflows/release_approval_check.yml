@@ -1,0 +1,37 @@
+name: Release Approval Check
+
+# Run as an org-ruleset required workflow on long-lived release branches. A release pull
+# request (develop -> qa -> uat -> main, skipping stages a repository lacks) passes when every
+# commit in it came from a merged pull request approved by someone other than its author. Any
+# other pull request, and a release that fails that trace, passes on its own approvals. The
+# job summary records each commit, its source pull request and approver, as audit evidence.
+#
+# Ruleset workflows only run on the default pull_request activity types, so a new review does
+# not re-run this check: re-run it after approving. See README.md.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check-release-approvals:
+    name: Check release approvals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout central automation
+        uses: actions/checkout@v7
+        with:
+          repository: Travtus/.github
+          ref: ${{ github.workflow_sha }}
+          path: github-automation
+          persist-credentials: false
+
+      - name: Check every change was approved
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
+        run: python3 github-automation/.github/scripts/release_approval_check.py
