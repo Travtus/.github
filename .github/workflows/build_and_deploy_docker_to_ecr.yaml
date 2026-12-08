@@ -51,7 +51,11 @@ jobs:
         env:
           ECR_REPO_NAME: ${{ inputs.ECR_REPO_NAME }}
           DOCKER_BUILD_CONTEXT: ${{ inputs.DOCKER_CONTEXT }}
-        run: docker build --build-arg "GITHUB_TOKEN=${GITHUB_TOKEN}" -t "${ECR_REPO_NAME}" "${DOCKER_BUILD_CONTEXT}"
+        # build arg for existing Dockerfiles; build secret for Dockerfiles that must not bake the token into a layer
+        run: >-
+          docker build --build-arg "GITHUB_TOKEN=${GITHUB_TOKEN}"
+          --secret id=private_dependency_token,env=GITHUB_TOKEN
+          -t "${ECR_REPO_NAME}" "${DOCKER_BUILD_CONTEXT}"
       - name: Tag Docker image
         env:
           AWS_ACCOUNT: ${{ secrets.AWS_ACCOUNT }}
