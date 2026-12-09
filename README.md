@@ -17,6 +17,7 @@ for automatic comments.
   - [`pr_size_check.yml`](#pr-size-check)
   - [`release_source_check.yml`](#release-source-check)
   - [`release_approval_check.yml`](#release-approval-check)
+  - [`publish_release.yaml`](#publish-release)
   - [`run-alembic-migrations.yml`](#run-alembic-migrations)
   - [`deploy_ecs_service_to_env.yaml`](#deploy-ecs-service-to-env)
   - [`check_promptlayer_labels.yaml`](#check-promptlayer-labels)
@@ -197,6 +198,42 @@ The job summary is the change-management record: the decision, the head commit, 
 1. Organization → Settings → Repository → Rulesets, and open the ruleset that already covers the release branches to gate, or create one with no bypass list. Repositories without release stages work too: every pull request there is checked on its own approvals.
 2. Add **Require workflows to pass before merging** → repository `Travtus/.github`, path `.github/workflows/release_approval_check.yml`, pinned to a commit SHA.
 3. Leave the existing approval rules in place at first. The check falls back to a human approval, so it blocks nothing those rules allow, except an approval made on an older commit. Once its job summaries look right, set the approval count to 0 in the rulesets for those branches.
+
+<a id="publish-release"></a>
+### `publish_release.yaml` — Publish a release from the setup.py version
+
+When the version in `setup.py` changes on `main`, creates the release `v<version>` on that commit and marks it as the latest release. An existing tag is never moved. An existing release is not created again but is still marked latest. A tag with no release gets a release.
+
+**Triggers:** set by the caller: `push` to `main` with `paths: [setup.py]`, and `workflow_dispatch`, which publishes the version at the current tip of `main`.
+
+**Inputs:**
+- `RUNS_ON`: runner label, default `travtus-ci`.
+- `VERSION_PATTERN`: a `sed` substitution pattern (GNU sed) that matches exactly one line of `setup.py`, with group 1 capturing `X.Y.Z`; it is released as `vX.Y.Z`. A `/` in the pattern must be written `\/`. A caller must never set it from untrusted input such as a `workflow_dispatch` input. The default matches a line such as `    version="1.5.2",`. A version that is not `X.Y.Z` fails the run and nothing is published.
+
+**Secrets and variables:** the caller passes the secret `PLATFORM_ADMIN_APP_PRIVATE_KEY` explicitly, and the repository or organization variable `PLATFORM_ADMIN_APP_ID` holds the App client ID. The App needs `Contents: write` on the calling repository.
+
+**Permissions:** `permissions: {}`, so the caller can grant the workflow nothing. The release is made with the App token.
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths: [setup.py]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    uses: Travtus/.github/.github/workflows/publish_release.yaml@main
+    secrets:
+      PLATFORM_ADMIN_APP_PRIVATE_KEY: ${{ secrets.PLATFORM_ADMIN_APP_PRIVATE_KEY }}
+```
+
+**Limits:**
+- After two bumps close together or a revert, Latest can end on the older release. Run the workflow manually on `main` to fix it.
+- A run that fails before any job starts, such as when this file is missing, is recovered with a manual run on `main`, provided `main` has not moved.
+- The `travtus-ci` runner group must be open to the calling repository, and if it limits which workflows may run, it must allow `Travtus/.github/.github/workflows/publish_release.yaml@main`.
 
 <a id="pr-size-check"></a>
 ### `pr_size_check.yml` — PR size enforcement
