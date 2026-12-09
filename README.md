@@ -202,13 +202,13 @@ The job summary is the change-management record: the decision, the head commit, 
 <a id="publish-release"></a>
 ### `publish_release.yaml` — Publish a release from the setup.py version
 
-When the version in `setup.py` changes on `main`, creates the release `v<version>` on that commit and marks it as the latest release. A release or tag that already exists is left alone.
+When the version in `setup.py` changes on `main`, creates the release `v<version>` on that commit and marks it as the latest release. An existing tag is never moved. An existing release is not created again but is still marked latest. A tag with no release gets a release.
 
 **Triggers:** set by the caller: `push` to `main` with `paths: [setup.py]`, and `workflow_dispatch`, which publishes the version at the current tip of `main`.
 
 **Inputs:**
 - `RUNS_ON`: runner label, default `travtus-ci`.
-- `VERSION_PATTERN`: a `sed` regular expression that matches exactly one line of `setup.py`, with group 1 capturing `X.Y.Z`; it is released as `vX.Y.Z`. The default matches a line such as `    version="1.5.2",`. A version that is not `X.Y.Z` fails the run and nothing is published.
+- `VERSION_PATTERN`: a `sed` substitution pattern (GNU sed) that matches exactly one line of `setup.py`, with group 1 capturing `X.Y.Z`; it is released as `vX.Y.Z`. A `/` in the pattern must be written `\/`. A caller must never set it from untrusted input such as a `workflow_dispatch` input. The default matches a line such as `    version="1.5.2",`. A version that is not `X.Y.Z` fails the run and nothing is published.
 
 **Secrets and variables:** the caller passes the secret `PLATFORM_ADMIN_APP_PRIVATE_KEY` explicitly, and the repository or organization variable `PLATFORM_ADMIN_APP_ID` holds the App client ID. The App needs `Contents: write` on the calling repository.
 

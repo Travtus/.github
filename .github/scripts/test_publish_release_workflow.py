@@ -12,21 +12,36 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (REPO_ROOT / ".github/workflows/publish_release.yaml").read_text()
-DEFAULT_PATTERN = re.search(r"VERSION_PATTERN:\n(?:.*\n)*?\s+default: '(.*)'\n", WORKFLOW).group(1)
+DEFAULT_PATTERN = re.findall(r"VERSION_PATTERN:\n(?:.*\n)*?\s+default: '(.*)'\n", WORKFLOW)[0]
 V_INSIDE_PATTERN = r'^[[:space:]]*version="v\([^"]*\)",[[:space:]]*$'
 
 
 def _step_run(name: str) -> str:
-    return re.search(rf"- name: {name}\n(?:.*\n)*?\s+run: (.*)\n", WORKFLOW).group(1)
+    return re.findall(rf"- name: {name}\n(?:.*\n)*?\s+run: (.*)\n", WORKFLOW)[0]
+
+
+def _step_block(name: str) -> str:
+    return re.findall(rf"- name: {name}\n((?:(?!      - ).*\n)*)", WORKFLOW)[0]
+
+
+def _env_entries(section: str) -> dict[str, str]:
+    return dict(re.findall(r"^\s+(\w+): \$\{\{ (.+?) \}\}$", section, re.M))
+
+
+def _workflow_env(step: str, expressions: dict[str, str]) -> dict[str, str]:
+    job_env = "".join(re.findall(r"^    env:\n((?:      .*\n)+)", WORKFLOW, re.M))
+    step_env = "".join(re.findall(r"^\s+env:\n((?:\s+\w+: \$\{\{.*\n)+)", _step_block(step), re.M))
+    entries = {**_env_entries(job_env), **_env_entries(step_env)}
+    return {key: expressions[expr] for key, expr in entries.items()}
 
 
 def _run(
     tmp_path: Path, step: str, *, pattern: str = DEFAULT_PATTERN, before: str = ""
 ) -> subprocess.CompletedProcess[str]:
+    expressions = {"inputs.VERSION_PATTERN": pattern, "github.event.before": before}
     env = {
         **os.environ,
-        "VERSION_PATTERN": pattern,
-        "BEFORE": before,
+        **_workflow_env(step, expressions),
         "GITHUB_OUTPUT": str(tmp_path / "out"),
     }
     return subprocess.run(
@@ -80,7 +95,16 @@ def test_rejects_a_version_that_is_not_x_y_z(tmp_path: Path, setup_py: str | Non
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            *args,
+        ],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -95,13 +119,22 @@ def _commit_version(repo: Path, version: str) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
-def test_reads_the_version_at_the_commit_before_the_push(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("first", "second", "pattern", "expected"),
+    [
+        ("1.5.1", "1.5.2", DEFAULT_PATTERN, "value=v1.5.1\n"),
+        ("v1.5.1", "v1.5.2", V_INSIDE_PATTERN, "value=v1.5.1\n"),
+    ],
+)
+def test_reads_the_version_at_the_commit_before_the_push(
+    tmp_path: Path, first: str, second: str, pattern: str, expected: str
+) -> None:
     _git(tmp_path, "init", "-q")
-    before = _commit_version(tmp_path, "1.5.1")
-    _commit_version(tmp_path, "1.5.2")
-    result = _run(tmp_path, "Read previous version", before=before)
+    before = _commit_version(tmp_path, first)
+    _commit_version(tmp_path, second)
+    result = _run(tmp_path, "Read previous version", pattern=pattern, before=before)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _output(tmp_path) == "value=v1.5.1\n"
+    assert _output(tmp_path) == expected
 
 
 def test_fails_when_the_commit_before_the_push_is_unknown(tmp_path: Path) -> None:
