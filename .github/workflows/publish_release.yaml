@@ -1,0 +1,78 @@
+name: Publish release
+
+on:
+  workflow_call:
+    inputs:
+      RUNS_ON:
+        description: Runner label for both jobs.
+        type: string
+        default: travtus-ci
+      VERSION_PATTERN:
+        description: sed regex matching exactly one line of setup.py; group 1 captures X.Y.Z, released as vX.Y.Z.
+        type: string
+        default: '^[[:space:]]*version="\([^"]*\)",[[:space:]]*$'
+    secrets:
+      PLATFORM_ADMIN_APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.RUNS_ON }}
+    env:
+      VERSION_PATTERN: ${{ inputs.VERSION_PATTERN }}
+    steps:
+      - name: Mint Platform Admin App token
+        id: release-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PLATFORM_ADMIN_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_ADMIN_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - uses: actions/checkout@v7.0.1
+        with:
+          token: ${{ steps.release-token.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Read and validate version
+        id: version
+        shell: bash
+        run: version="$(sed -n "s/${VERSION_PATTERN}/\1/p" setup.py)" && [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo "value=v$version" >> "$GITHUB_OUTPUT"
+      - name: Read previous version
+        id: previous
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: previous="$(git show "$BEFORE:setup.py" | sed -n "s/${VERSION_PATTERN}/\1/p")" && echo "value=v$previous" >> "$GITHUB_OUTPUT"
+      - name: Create release
+        id: create
+        if: github.event_name == 'workflow_dispatch' || steps.previous.outputs.value != steps.version.outputs.value
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+        run: version="${{ steps.version.outputs.value }}" && if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release $version already exists"; else gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$version" --generate-notes --latest=false; fi && echo "ran=true" >> "$GITHUB_OUTPUT"
+    outputs:
+      created: ${{ steps.create.outputs.ran }}
+      version: ${{ steps.version.outputs.value }}
+  mark-latest:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    concurrency:
+      group: release-latest-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ${{ inputs.RUNS_ON }}
+    steps:
+      - name: Mint Platform Admin App token
+        id: release-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PLATFORM_ADMIN_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_ADMIN_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Mark version as latest
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --latest
