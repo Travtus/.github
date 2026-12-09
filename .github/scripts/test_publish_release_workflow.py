@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 # Standard library
+import json
 import os
 import re
 import subprocess
+import textwrap
 from pathlib import Path
 
 # Third-party
@@ -143,3 +145,105 @@ def test_fails_when_the_commit_before_the_push_is_unknown(tmp_path: Path) -> Non
     result = _run(tmp_path, "Read previous version", before="0" * 40)
     assert result.returncode != 0
     assert _output(tmp_path) == ""
+
+
+NODE_HARNESS = """
+const calls = [];
+const lookup = JSON.parse(process.env.LOOKUP);
+const github = {
+  rest: {
+    repos: {
+      getReleaseByTag: async (args) => {
+        calls.push(["getReleaseByTag", args]);
+        if (lookup.status) throw Object.assign(new Error("lookup failed"), { status: lookup.status });
+        return { data: { id: lookup.id } };
+      },
+      createRelease: async (args) => { calls.push(["createRelease", args]); return { data: {} }; },
+      updateRelease: async (args) => { calls.push(["updateRelease", args]); return { data: {} }; },
+    },
+  },
+};
+const context = { repo: { owner: "o", repo: "r" }, sha: "abc" };
+const core = {
+  info: (message) => calls.push(["info", message]),
+  setOutput: (name, value) => calls.push(["setOutput", name, value]),
+};
+const run = new (Object.getPrototypeOf(async () => {}).constructor)(
+  "github", "context", "core", process.env.STEP_SCRIPT
+);
+run(github, context, core)
+  .catch(() => { process.exitCode = 1; })
+  .finally(() => console.log(JSON.stringify(calls)));
+"""
+
+
+def _step_script(name: str) -> str:
+    block = _step_block(name).split("script: |\n", 1)[1]
+    return textwrap.dedent("".join(re.findall(r"^ {12}.*\n", block, re.M)))
+
+
+def _run_script(
+    tmp_path: Path, step: str, lookup: dict[str, int]
+) -> tuple[int, list[list[object]]]:
+    harness = tmp_path / "harness.js"
+    harness.write_text(NODE_HARNESS)
+    result = subprocess.run(
+        ["node", str(harness)],
+        env={
+            **os.environ,
+            "STEP_SCRIPT": _step_script(step),
+            "VERSION": "v1.5.2",
+            "LOOKUP": json.dumps(lookup),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, json.loads(result.stdout)
+
+
+def _calls(calls: list[list[object]], name: str) -> list[list[object]]:
+    return [call for call in calls if call[0] == name]
+
+
+def test_creates_the_release_when_the_tag_has_none(tmp_path: Path) -> None:
+    code, calls = _run_script(tmp_path, "Create release", {"status": 404})
+    assert code == 0
+    assert _calls(calls, "createRelease") == [
+        [
+            "createRelease",
+            {
+                "owner": "o",
+                "repo": "r",
+                "tag_name": "v1.5.2",
+                "target_commitish": "abc",
+                "name": "v1.5.2",
+                "generate_release_notes": True,
+                "make_latest": "false",
+            },
+        ]
+    ]
+    assert _calls(calls, "setOutput") == [["setOutput", "ran", "true"]]
+
+
+def test_keeps_an_existing_release(tmp_path: Path) -> None:
+    code, calls = _run_script(tmp_path, "Create release", {"id": 7})
+    assert code == 0
+    assert _calls(calls, "createRelease") == []
+    assert _calls(calls, "info") == [["info", "Release v1.5.2 already exists"]]
+    assert _calls(calls, "setOutput") == [["setOutput", "ran", "true"]]
+
+
+def test_fails_when_the_release_lookup_errors(tmp_path: Path) -> None:
+    code, calls = _run_script(tmp_path, "Create release", {"status": 500})
+    assert code != 0
+    assert _calls(calls, "createRelease") == []
+    assert _calls(calls, "setOutput") == []
+
+
+def test_marks_the_release_found_by_tag_as_latest(tmp_path: Path) -> None:
+    code, calls = _run_script(tmp_path, "Mark version as latest", {"id": 7})
+    assert code == 0
+    assert _calls(calls, "updateRelease") == [
+        ["updateRelease", {"owner": "o", "repo": "r", "release_id": 7, "make_latest": "true"}]
+    ]
