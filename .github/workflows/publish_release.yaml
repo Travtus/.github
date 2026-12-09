@@ -50,9 +50,28 @@ jobs:
       - name: Create release
         id: create
         if: github.event_name == 'workflow_dispatch' || steps.previous.outputs.value != steps.version.outputs.value
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
-        run: version="${{ steps.version.outputs.value }}" && if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release $version already exists"; else gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$version" --generate-notes --latest=false; fi && echo "ran=true" >> "$GITHUB_OUTPUT"
+          VERSION: ${{ steps.version.outputs.value }}
+        with:
+          github-token: ${{ steps.release-token.outputs.token }}
+          script: |
+            const tag = process.env.VERSION;
+            try {
+              await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
+              core.info(`Release ${tag} already exists`);
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.repos.createRelease({
+                ...context.repo,
+                tag_name: tag,
+                target_commitish: context.sha,
+                name: tag,
+                generate_release_notes: true,
+                make_latest: 'false',
+              });
+            }
+            core.setOutput('ran', 'true');
     outputs:
       created: ${{ steps.create.outputs.ran }}
       version: ${{ steps.version.outputs.value }}
@@ -72,7 +91,11 @@ jobs:
           private-key: ${{ secrets.PLATFORM_ADMIN_APP_PRIVATE_KEY }}
           permission-contents: write
       - name: Mark version as latest
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
           VERSION: ${{ needs.release.outputs.version }}
-        run: gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --latest
+        with:
+          github-token: ${{ steps.release-token.outputs.token }}
+          script: |
+            const { data } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag: process.env.VERSION });
+            await github.rest.repos.updateRelease({ ...context.repo, release_id: data.id, make_latest: 'true' });
