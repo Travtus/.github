@@ -384,3 +384,8 @@ jobs:
     needs: prompt-labels
     # ...
 ```
+
+### `starter_template.yaml` — Pull request checks
+
+**Inputs:**
+- `RUNS_ON`: runner label, default `ubuntu-24.04`.
