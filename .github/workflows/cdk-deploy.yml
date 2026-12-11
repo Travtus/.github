@@ -254,6 +254,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
           role-session-name: cdk-deploy
           aws-region: ${{ inputs.AWS_REGION }}
+      - name: Set up QEMU for cross-architecture image assets
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
       - name: CDK deploy
         env:
           CDK_STACKS: ${{ inputs.CDK_STACKS }}
