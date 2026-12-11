@@ -73,6 +73,9 @@ resulting cloud assembly. A second job targets the GitHub Environment named by
 Configure required reviewers and deployment-branch rules on every deployment
 environment; keep the caller pinned to an immutable workflow commit or release.
 
+The deploy job runs on an x86 runner with QEMU set up, so CDK Docker image
+assets built for `linux/arm64` build there too, at emulated speed.
+
 With `PLAN_ONLY: true`, the preview uses a template-only `cdk diff`, publishes
 the result in the Actions job summary, and skips only the provision job. Normal
 deployment calls still preview, wait for environment approval, and deploy.

@@ -67,6 +67,12 @@ def test_readme_documents_the_caller_contract() -> None:
     assert "`PRIVATE_DEPENDENCY_REPOSITORIES`" in CDK_README
 
 
+def test_deploy_can_build_arm64_image_assets_on_the_x86_runner() -> None:
+    assert "docker/setup-qemu-action@v4" in WORKFLOW
+    assert WORKFLOW.index("docker/setup-qemu-action@v4") < WORKFLOW.index("- name: CDK deploy")
+    assert "arm64" in CDK_README
+
+
 if __name__ == "__main__":
     test_private_dependencies_use_scoped_github_app_auth()
     test_private_dependency_credentials_are_ephemeral_and_verified()
@@ -75,3 +81,4 @@ if __name__ == "__main__":
     test_deploy_uses_reviewed_cloud_assembly_after_environment_approval()
     test_plan_only_publishes_diff_without_provisioning()
     test_readme_documents_the_caller_contract()
+    test_deploy_can_build_arm64_image_assets_on_the_x86_runner()
