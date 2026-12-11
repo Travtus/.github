@@ -6,6 +6,11 @@ on:
       PAT_GITHUB:
         required: true
     inputs:
+      RUNS_ON:
+        type: string
+        description: Runner label for the build job
+        default: ubuntu-24.04
+        required: false
       PYTHON_VERSION:
         type: string
         default: "3.8"
@@ -90,7 +95,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.RUNS_ON }}
     services:
       postgres:
         image: ${{ (inputs.ENABLE_POSTGRES_DB) && 'pgvector/pgvector:0.8.7-pg18' || '' }}
